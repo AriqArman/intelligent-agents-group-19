@@ -15,3 +15,6 @@ time_transition_distribution.csv
 metrics_competition_*.json
 runs/*.json
 runs/*.log
+docs
+outputs
+test_outputs
