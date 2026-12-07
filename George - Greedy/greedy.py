@@ -1,5 +1,6 @@
 import math
 import random
+import time
 
 from mable.cargo_bidding import TradingCompany, VesselWithEngine
 from mable.transport_operation import Bid, Schedule
@@ -13,6 +14,8 @@ SELECTIONS = 5
 ITERATIONS = 100
 # Proportion of the best schedules a trade must be in to be considered
 PROPORTION_TO_BID = 0.5
+# Maximum time the generate command can run, in seconds
+MAX_GENERATE_RUNTIME = 50
 
 class Companyn(TradingCompany):
     def pre_inform(self, trades: list[TimeWindowTrade], time: int) -> None:
@@ -151,6 +154,7 @@ class Companyn(TradingCompany):
         Adds as many trades as possible.
         If the result is within the top 'selections' cheapest schedules, saves it to a list.
         Repeats 'iterations' times and returns the list of cheapest schedules."""
+        start_time = time.time()
         current_schedules: dict[VesselWithEngine, Schedule] = {}
         for vessel in vessels:
             current_schedules[vessel] = vessel.schedule.copy()
@@ -201,6 +205,9 @@ class Companyn(TradingCompany):
                         break
                 if len(best_proposals) > selections:
                     best_proposals = best_proposals[:selections]
+            # Stalling prevention
+            if time.time() > start_time + 50:
+                break
 
         return best_proposals
 
