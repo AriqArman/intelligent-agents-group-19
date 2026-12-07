@@ -1,7 +1,7 @@
-mable_resources.zip
-docs
 .venv
-outputs
+__pycache__/
+docs
+mable_resources.zip
 port_cargo_weight_distribution.csv
 port_trade_frequency_distribution.csv
 ports.csv
