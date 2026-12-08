@@ -61,10 +61,10 @@ Prompted by the preliminary-tournament analysis: we came about 7th on average an
 - **Cost blend:** bid cost = win rate × joint cost + (1 − win rate) × max(joint, alone). Before, the bid always used the dearer of the two costs, which in practice was the alone cost. The joint cost is right only if we also win the trades it shares a route with, so it is weighted by how often we win what we bid on.
 - **Markup:** fixed at 10% (`MARGIN = 0.1`), down from 40%. In a second-price auction a higher markup never raises the pay on a contested trade. It only loses trades.
 - **Quiet-market bonus:** markup = 10% + 0.3 × quiet, where quiet is the smoothed share of our wins that had no rival bid. A sole bidder is paid its own bid, so the markup is pure profit there.
-- **Learned markup (off, `LEARN_MARGIN`):** moving the markup towards what winners were paid did not work. The payment is the second-lowest bid, not the winner's bid, so it overstates rivals' prices. The markup drifted up to 40–55%, and fixed-10% bots undercut it.
+- **Learned markup (tried, removed in the clean-up; see commit 98500bb):** moving the markup towards what winners were paid did not work. The payment is the second-lowest bid, not the winner's bid, so it overstates rivals' prices. The markup drifted up to 40–55%, and fixed-10% bots undercut it.
 - **Replay fallback in `receive`:** re-planning only the won trades sometimes failed to fit one, because the greedy order changes. That cost a penalty (reproduced: seed 1, 30 trades, 4 ships). If re-planning drops a win, the bid plan is rebuilt without the lost trades instead. Dropping trades from a feasible route keeps it feasible.
 - **`route_cost(stop_early=True)`:** returns as soon as a route is implausible. Only `best_insertion` uses it. `schedule_cost` still needs the full cost of committed schedules.
-- **Busy vessels (off, `USE_BUSY_VESSELS`):** new trades queued after a busy vessel's current task. It stays off, because MABLE's example rivals, which append to busy vessels, still hit the fuel spike.
+- **Busy vessels (tried, removed in the clean-up; see commit 98500bb):** new trades queued after a busy vessel's current task. It stays off, because MABLE's example rivals, which append to busy vessels, still hit the fuel spike.
 
 ### Bench (`tools/bench.py`)
 Runs line-ups over several seeds and reports average rank and income. MABLE fixes its trade seed at 0, so the bench patches it. The old bot (`d401c0d`) and George's greedy bot (`origin/greedy`) are read from git.
