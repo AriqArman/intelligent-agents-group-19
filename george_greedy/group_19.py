@@ -6,9 +6,9 @@ from mable.cargo_bidding import TradingCompany, VesselWithEngine
 from mable.transport_operation import Bid, OnJourney, Schedule
 from mable.shipping_market import Contract, Port, TimeWindowTrade
 
-# from print_to_file import print # lazy way to make all prints go to file rather than command line
-def print(*args): # lazy way to remove all prints
-    pass
+from print_to_file import print # lazy way to make all prints go to file rather than command line
+# def print(*args): # lazy way to remove all prints
+#     pass
 
 # Influences random chance of evaluating a trade assigned to a greedy-suboptimal vessel, to increase possible arrangements
 TEMPERATURE_MODIFIER = 0.01
@@ -16,8 +16,6 @@ TEMPERATURE_MODIFIER = 0.01
 SELECTIONS = 5
 # Number of iterations for the greedy algorithm
 ITERATIONS = 1000
-# Proportion of the best schedules a trade must be in to be considered
-PROPORTION_TO_BID = 0.5
 # Maximum time the generate command can run, in seconds
 MAX_GENERATE_RUNTIME = 50
 
@@ -38,7 +36,7 @@ class Company19(TradingCompany):
                 else:
                     trade_counts[trade] += 1
                     trade_costs[trade] += cost
-        trades_to_bid = [trade for trade in trade_counts.keys() if trade_counts[trade] >= SELECTIONS * PROPORTION_TO_BID]
+        trades_to_bid = proposals[0][2].keys()
         # Factors in the cost of each individual trade if it was the only one won
         bid_amounts = {}
         for trade in trades_to_bid:
@@ -218,11 +216,11 @@ class Company19(TradingCompany):
                 print("current best_proposals:", best_proposals)
                 print("cheaper candidate:", [(vessel.name, schedule.get_simple_schedule()) for vessel, schedule in new_schedules.items()])
                 print("cheaper cost:", new_cost)
-                temperature = 0
                 for i, proposal in enumerate(best_proposals):
                     # If new cost is cheaper, inserts here
                     if new_cost < proposal[0]:
                         best_proposals.insert(i, (new_cost, new_schedules, new_trade_costs))
+                        temperature = 0
                         break
                     # If new cost is equal, checks if it already exists first
                     elif new_cost == proposal[0]:
@@ -234,12 +232,15 @@ class Company19(TradingCompany):
                                 break
                         if unique:
                             best_proposals.insert(i, (new_cost, new_schedules, new_trade_costs))
+                            temperature = 0
+                        else:
+                            temperature = temperature + TEMPERATURE_MODIFIER
                         break
                 if len(best_proposals) > selections:
                     best_proposals = best_proposals[:selections]
             # If new cost cannot be added to cheapest trades, slightly increases temperature
             else:
-                temperate = temperature + TEMPERATURE_MODIFIER
+                temperature = temperature + TEMPERATURE_MODIFIER
             # Stalling prevention
             if time.time() > start_time + 50:
                 print("Ran out of time")
