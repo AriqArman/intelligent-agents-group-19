@@ -3,7 +3,7 @@ import sys
 from loguru import logger
 from mable.examples import environment, fleets, companies
 
-import greedy
+import group_19
 
 # Removes most of the annoying DEBUG messages
 logger.remove()
@@ -20,7 +20,7 @@ def build_specification():
     # Creates fleet of ships of the given number, and random positions and names
     my_fleet = fleets.mixed_fleet(num_suezmax=1, num_aframax=0, num_vlcc=0)
     # Adds fleet and code for how the company works
-    specifications_builder.add_company(greedy.Companyn.Data(greedy.Companyn, my_fleet, greedy.Companyn.__name__))
+    specifications_builder.add_company(group_19.Company19.Data(group_19.Company19, my_fleet, group_19.Company19.__name__))
     # Adds default example companies to compete
     arch_enemy_fleet = fleets.mixed_fleet(num_suezmax=1, num_aframax=0, num_vlcc=0)
     specifications_builder.add_company(

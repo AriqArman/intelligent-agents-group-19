@@ -20,11 +20,17 @@ class Passive(TradingCompany):  # does nothing
     def receive(self, contracts, auction_ledger=None, *args, **kwargs):
         pass
 
+# BASE_FLEETS = [fleets.example_fleet_1, fleets.example_fleet_2]
+# OPPONENT_POOL = [companies.MyArchEnemy, companies.TheScheduler, Underbidder, Cautious, Passive]
+# TRADE_COUNTS = {"small": 20, "medium": 50, "large": 120}
+# FLEET_SIZES = [1, 3, 5, 10, 20]
+# OPPONENT_COUNTS = [1, 2, 4, 5]
+
 BASE_FLEETS = [fleets.example_fleet_1, fleets.example_fleet_2]
-OPPONENT_POOL = [companies.MyArchEnemy, companies.TheScheduler, Underbidder, Cautious, Passive]
-TRADE_COUNTS = {"small": 20, "medium": 50, "large": 120}
-FLEET_SIZES = [1, 3, 5, 10, 20]
-OPPONENT_COUNTS = [1, 2, 4, 5]
+OPPONENT_POOL = [companies.MyArchEnemy, companies.TheScheduler, Cautious, Passive]
+TRADE_COUNTS = {"small": 20}
+FLEET_SIZES = [9]
+OPPONENT_COUNTS = [4]
 
 # Performs a full scenario run of the given size_class (number of trades) and seed
 def run(idx, size_class, rng):

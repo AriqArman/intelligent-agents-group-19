@@ -3,26 +3,25 @@ import random
 import time
 
 from mable.cargo_bidding import TradingCompany, VesselWithEngine
-from mable.transport_operation import Bid, Schedule
+from mable.transport_operation import Bid, OnJourney, Schedule
 from mable.shipping_market import Contract, Port, TimeWindowTrade
 
-from print_to_file import print # lazy way to make all prints go to file rather than command line
+# from print_to_file import print # lazy way to make all prints go to file rather than command line
+def print(*args): # lazy way to remove all prints
+    pass
 
+# Influences random chance of evaluating a trade assigned to a greedy-suboptimal vessel, to increase possible arrangements
+TEMPERATURE_MODIFIER = 0.01
 # Number of best schedules to do analysis on
 SELECTIONS = 5
 # Number of iterations for the greedy algorithm
-ITERATIONS = 100
+ITERATIONS = 1000
 # Proportion of the best schedules a trade must be in to be considered
 PROPORTION_TO_BID = 0.5
 # Maximum time the generate command can run, in seconds
 MAX_GENERATE_RUNTIME = 50
 
-class Companyn(TradingCompany):
-    def pre_inform(self, trades: list[TimeWindowTrade], time: int) -> None:
-        print("pre_inform trades:", trades)
-        print("pre_inform time:", time)
-        pass
-
+class Company19(TradingCompany):
     def inform(self, trades: list[TimeWindowTrade], *args, **kwargs) -> list[Bid]:
         print("inform trades:", trades)
         proposals = self.random_greedy_proposals(trades, SELECTIONS, ITERATIONS)
@@ -63,12 +62,15 @@ class Companyn(TradingCompany):
 
     def schedule_cost(self, vessel: VesselWithEngine, schedule: Schedule) -> float:
         """Calculates the total cost of the schedule (minus the idle costs of the vessel doing nothing)."""
-        # Loading/unloading costs
         total_time = 0
         total_fuel = 0
-        load_count = 0
-        previous_port = vessel.location
         simple_schedule: list[tuple[str, TimeWindowTrade]] = schedule.get_simple_schedule() # type: ignore
+        previous_port = vessel.location
+        if isinstance(previous_port, OnJourney):
+            previous_port = previous_port.destination
+        picked = {id(trade) for action, trade in simple_schedule if action == "PICK_UP"}
+        # Cargo already on board: trades dropped off here but picked up earlier
+        load_count = len([trade for action, trade in simple_schedule if action == "DROP_OFF" and id(trade) not in picked])
 
         for point in simple_schedule:
             action: str = point[0]
@@ -128,25 +130,52 @@ class Companyn(TradingCompany):
                         best_cost = new_cost
         return best_schedule, best_cost
 
-    def trade_cost_on_any_vessel(self, current_schedules: dict[VesselWithEngine, Schedule], new_trade: TimeWindowTrade) -> tuple[dict[VesselWithEngine, Schedule] | None, float]:
+    def trade_cost_on_any_vessel(self, current_schedules: dict[VesselWithEngine, Schedule], new_trade: TimeWindowTrade, temperature: float = 0) -> tuple[dict[VesselWithEngine, Schedule] | None, float]:
         """Uses trade_cost_on_vessel to find the cost of adding the trade to each vessel.
         Returns the schedules with the trade added to the cheapest one, and cost added."""
         vessels: list[VesselWithEngine] = list(current_schedules.keys())
-        best_change: tuple[VesselWithEngine, Schedule] | None = None
-        best_cost = math.inf
-        for vessel in vessels:
-            new_schedule, new_cost = self.trade_cost_on_vessel(vessel, current_schedules[vessel], new_trade)
-            if new_schedule is not None:
-                if new_cost < best_cost:
-                    best_change = (vessel, new_schedule)
-                    best_cost = new_cost
+        # Returns the best change and cost
+        if temperature == 0:
+            best_change: tuple[VesselWithEngine, Schedule] | None = None
+            best_cost = math.inf
+            for vessel in vessels:
+                new_schedule, new_cost = self.trade_cost_on_vessel(vessel, current_schedules[vessel], new_trade)
+                if new_schedule is not None:
+                    if new_cost < best_cost:
+                        best_change = (vessel, new_schedule)
+                        best_cost = new_cost
 
-        if best_change is not None:
-            new_schedules = current_schedules.copy()
-            new_schedules[best_change[0]] = best_change[1]
-            return new_schedules, best_cost
+            if best_change is not None:
+                new_schedules = current_schedules.copy()
+                new_schedules[best_change[0]] = best_change[1]
+                return new_schedules, best_cost
+            else:
+                return None, best_cost
+
+        # Potentially chooses a suboptimal vessel to find paths that may not be findable by normal greedy
         else:
-            return None, best_cost
+            all_changes: list[tuple[VesselWithEngine, Schedule, float]] | None = None # [(vessel, schedule, cost)]
+            for vessel in vessels:
+                new_schedule, new_cost = self.trade_cost_on_vessel(vessel, current_schedules[vessel], new_trade)
+                if new_schedule is not None:
+                    if all_changes is None:
+                        all_changes = [(vessel, new_schedule, new_cost)]
+                    elif new_cost < all_changes[-1][2]:
+                        all_changes.append((vessel, new_schedule, new_cost))
+
+            if all_changes is not None:
+                # Runs a pseudo-softmax based on 2nd power
+                unscaled_probs = [2 ** (-change[2] / temperature) for change in all_changes]
+                total = sum(unscaled_probs)
+                scaled_probs = [prob / total for prob in unscaled_probs]
+                chosen_index = random.choices(range(len(scaled_probs)), weights=scaled_probs)[0]
+
+                chosen_changes = all_changes[chosen_index]
+                new_schedules = current_schedules.copy()
+                new_schedules[chosen_changes[0]] = chosen_changes[1]
+                return new_schedules, chosen_changes[2]
+            else:
+                return None, math.inf
 
     def generate_cheapest_schedules(self, vessels: list[VesselWithEngine], trades: list[TimeWindowTrade], selections: int, iterations: int) -> list[tuple[float, dict[VesselWithEngine, Schedule] | None, dict[TimeWindowTrade, float] | None]]:
         """Iteratively adds new trades in a random order.
@@ -164,10 +193,12 @@ class Companyn(TradingCompany):
 
         # Structure: [(total_cost, {vessel: schedule}, {trade: cost})]
         best_proposals: list[tuple[float, dict[VesselWithEngine, Schedule] | None, dict[TimeWindowTrade, float] | None]] = [(math.inf, None, None)]
+        temperature = 0
 
         for i in range(iterations):
             shuffled_trades = random.sample(trades, len(trades))
             print("shuffled_trades:", shuffled_trades)
+            print("temperature:", temperature)
             new_schedules = current_schedules.copy()
             new_cost = 0
             new_trade_costs = {}
@@ -187,6 +218,7 @@ class Companyn(TradingCompany):
                 print("current best_proposals:", best_proposals)
                 print("cheaper candidate:", [(vessel.name, schedule.get_simple_schedule()) for vessel, schedule in new_schedules.items()])
                 print("cheaper cost:", new_cost)
+                temperature = 0
                 for i, proposal in enumerate(best_proposals):
                     # If new cost is cheaper, inserts here
                     if new_cost < proposal[0]:
@@ -205,8 +237,12 @@ class Companyn(TradingCompany):
                         break
                 if len(best_proposals) > selections:
                     best_proposals = best_proposals[:selections]
+            # If new cost cannot be added to cheapest trades, slightly increases temperature
+            else:
+                temperate = temperature + TEMPERATURE_MODIFIER
             # Stalling prevention
             if time.time() > start_time + 50:
+                print("Ran out of time")
                 break
 
         return best_proposals
