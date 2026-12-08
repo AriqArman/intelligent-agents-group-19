@@ -52,3 +52,38 @@ Setup: 12 monthly auctions against MABLE's `MyArchEnemy` and `TheScheduler`, all
 `tools/agent-lens.html` explains how the agent works, lists the build steps, and charts a run. Open it in a browser, or use the published copy. Load the `runs/trace_*.json` that `run_local.py` writes (via `TRACE_PATH`) and the matching `metrics_competition_*.json`.
 
 Sample finding (15 trades, 4 ships, m=0.4): 28 of 33 wins had no rival bid, so MABLE paid our own bid. That is why higher margins raised income in the sweep.
+
+## Update 8 Dec 2026: bid fixes (branch `feat/bid-fixes`)
+
+Prompted by the preliminary-tournament analysis: we came about 7th on average and won fewer trades than the bots above us.
+
+### Changes in `group19.py`
+- **Cost blend:** bid cost = win rate × joint cost + (1 − win rate) × max(joint, alone). Before, the bid always used the dearer of the two costs, which in practice was the alone cost. The joint cost is right only if we also win the trades it shares a route with, so it is weighted by how often we win what we bid on.
+- **Markup:** fixed at 10% (`MARGIN = 0.1`), down from 40%. In a second-price auction a higher markup never raises the pay on a contested trade. It only loses trades.
+- **Quiet-market bonus:** markup = 10% + 0.3 × quiet, where quiet is the smoothed share of our wins that had no rival bid. A sole bidder is paid its own bid, so the markup is pure profit there.
+- **Learned markup (off, `LEARN_MARGIN`):** moving the markup towards what winners were paid did not work. The payment is the second-lowest bid, not the winner's bid, so it overstates rivals' prices. The markup drifted up to 40–55%, and fixed-10% bots undercut it.
+- **Replay fallback in `receive`:** re-planning only the won trades sometimes failed to fit one, because the greedy order changes. That cost a penalty (reproduced: seed 1, 30 trades, 4 ships). If re-planning drops a win, the bid plan is rebuilt without the lost trades instead. Dropping trades from a feasible route keeps it feasible.
+- **`route_cost(stop_early=True)`:** returns as soon as a route is implausible. Only `best_insertion` uses it. `schedule_cost` still needs the full cost of committed schedules.
+- **Busy vessels (off, `USE_BUSY_VESSELS`):** new trades queued after a busy vessel's current task. It stays off, because MABLE's example rivals, which append to busy vessels, still hit the fuel spike.
+
+### Bench (`tools/bench.py`)
+Runs line-ups over several seeds and reports average rank and income. MABLE fixes its trade seed at 0, so the bench patches it. The old bot (`d401c0d`) and George's greedy bot (`origin/greedy`) are read from git.
+- Line-up `team` (New, Old, Greedy), 5 seeds: New ranked 1.2 against Old's 1.8, at both 15 trades/4 ships and 30/4. That was before the replay fix and quiet bonus.
+- Line-up `tune`: 10% beat 5% and 20% at 15/4. 5% was best at 30/4. Removing the cost blend did worse in both.
+- Quiet bonus 0.3 against MABLE's examples: −7,170 vs −7,872 (15/4) and −3,730 vs −6,870 (30/4, which includes the replay fix removing penalties). Against our own variants, 0.3 and 0 were within noise: two identical bots in one line-up differed by 0.5 in rank. 0.6 did worse there.
+- **Final code** (10% + quiet 0.3 + blend + replay), 5 seeds, `--lineup all`:
+
+  | line-up | 15 trades / 4 ships | 30 trades / 4 ships |
+  |---|---|---|
+  | team: New / Old / Greedy, avg rank | **1.2** / 1.8 / 3.0 | **1.0** / 2.0 / 3.0 |
+  | team: New / Old, avg income | **−767** / −1,862 | **7,137** / 1,658 |
+  | markups: New / Old 10% / Old 40% / Old 100%, avg rank | 2.0 / **1.6** / 2.6 / 3.8 | **1.4** / 3.0 / 2.4 / 3.2 |
+
+  New had no penalties in any of these games. Greedy was fined in most of them.
+- Caveats: few seeds, identical fleets, and opponents that are our own variants or MABLE's examples.
+
+### MABLE bug: vessels can lose their next event (found 8 Dec)
+- **Symptom:** a vessel stops for the rest of the game with tasks left. Its trade is fined. Reproduced at 60 trades, 10 ships, seed 1. HMS-S-7 was waiting at Singapore for a window opening at t = 2160, and its `IdleEvent` (time 2160) was no longer in the event queue.
+- **Cause:** `EventItem` in `event_management.py` is declared as `time: float; event: Event = field(compare=False)`, so two items are equal whenever their times match. `EventQueue.remove` calls `self.queue.remove(EventItem(time, event))`, which removes the first item with that time, possibly another vessel's event. The vessel schedule setter calls `remove(self._next_event)` every time any company re-applies a schedule to a busy vessel. Waits for a window end on round hours (window starts), so different companies' vessels often have events at exactly the same time.
+- **Consequences:** any company re-scheduling a busy vessel can delete another vessel's event, including ours. This plausibly explains the occasional penalties of top bots in the preliminary tournament. It may also be behind the fuel spike (the re-scheduled vessel's own old event survives in the queue). That part is not confirmed.
+- **Our exposure:** we re-apply schedules only to idle vessels, whose `_next_event` is `None`, so our applies remove nothing. Rivals' applies can still hit our waiting vessels. Worth reporting to the module team.
