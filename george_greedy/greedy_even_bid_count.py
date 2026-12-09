@@ -11,13 +11,13 @@ def print(*args): # lazy way to remove all prints
     pass
 
 # Influences random chance of evaluating a trade assigned to a greedy-suboptimal vessel, to increase possible arrangements
-TEMPERATURE_MODIFIER = 0.01
+TEMPERATURE_MODIFIER = 0.05
 # Number of best schedules to do analysis on
-SELECTIONS = 20
+SELECTIONS = 10
 # Number of iterations for the greedy algorithm
 ITERATIONS = 1000
 # Proportion of the most commonly found bids in the top schedules that will be chosen, scaled by average schedule length
-PROPORTION_TO_BID = 1
+PROPORTION_TO_BID = 0.5
 # Maximum time the generate command can run, in seconds
 MAX_GENERATE_RUNTIME = 50
 
@@ -31,18 +31,18 @@ class CompanyGreed(TradingCompany):
         # Calculates the trade count and total (for the average) costs of each trade over the cheapest few journeys
         trade_counts: dict[TimeWindowTrade, float] = {}
         trade_costs: dict[TimeWindowTrade, float] = {}
-        total_counts: int = 0
+        total_count: int = 0
         for proposal in proposals:
             for trade, cost in proposal[2].items():
-                total_counts += 1
+                total_count += 1
                 if trade_counts.get(trade) is None:
                     trade_counts[trade] = 1
                     trade_costs[trade] = cost
                 else:
                     trade_counts[trade] += 1
                     trade_costs[trade] += cost
-        trades_in_order = list(trade_counts.items()).sort(key=lambda x: x[1])
-        trades_to_bid = trades_in_order[:round(trade_counts / SELECTIONS) * PROPORTION_TO_BID]
+        trades_in_order = sorted(list(trade_counts.items()), key=lambda x: x[1])
+        trades_to_bid = [trade_and_cost[0] for trade_and_cost in trades_in_order[:round(total_count / len(proposals)) * PROPORTION_TO_BID]]
         # Factors in the cost of each individual trade if it was the only one won
         bid_amounts = {}
         for trade in trades_to_bid:
@@ -248,9 +248,9 @@ class CompanyGreed(TradingCompany):
             else:
                 temperature = temperature + TEMPERATURE_MODIFIER
             # Stalling prevention
-            if time.time() > start_time + 50:
-                print("Ran out of time")
-                break
+            if time.time() > start_time + MAX_GENERATE_RUNTIME:
+                print("Ran out of time:", time.time() - start_time)
+                return best_proposals
 
         return best_proposals
 

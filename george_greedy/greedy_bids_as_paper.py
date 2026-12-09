@@ -11,9 +11,9 @@ def print(*args): # lazy way to remove all prints
     pass
 
 # Influences random chance of evaluating a trade assigned to a greedy-suboptimal vessel, to increase possible arrangements
-TEMPERATURE_MODIFIER = 0.01
+TEMPERATURE_MODIFIER = 0.05
 # Number of best schedules to do analysis on
-SELECTIONS = 20
+SELECTIONS = 10
 # Number of iterations for the greedy algorithm
 ITERATIONS = 1000
 # Proportion of the best schedules a trade must be in to be considered
@@ -244,9 +244,9 @@ class CompanyGreed(TradingCompany):
             else:
                 temperature = temperature + TEMPERATURE_MODIFIER
             # Stalling prevention
-            if time.time() > start_time + 50:
-                print("Ran out of time")
-                break
+            if time.time() > start_time + MAX_GENERATE_RUNTIME:
+                print("Ran out of time:", time.time() - start_time)
+                return best_proposals
 
         return best_proposals
 

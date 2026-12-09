@@ -3,7 +3,7 @@ Files in this folder:
 greedy_cautious.py only bids for the cheapest schedule.
 greedy_bids_as_paper.py runs almost the algorithm in the paper.
 greedy_even_bid_count.py bids is like the paper but fixes the number to bid for to a more consistent value.
-There is a more dynamic one not here that is currently unfinished.
+greedy_even_count_dynamic.py additionally dynamically changes how many trades to bid for based on how often it wins them.
 If you want to use only one, I'd prefer greedy_even_bid_count.py (or the dynamic one if I finish it before you start using it) as it would be more interesting to talk about and has a good chance of being best.
 
 winners_by_competition.py is for printing mable .json files. I used it on the preliminary competition. To use, change the filepaths at the top and MASS to True or False to run on either a file or all files in a directory.
