@@ -6,9 +6,9 @@ from mable.cargo_bidding import TradingCompany, VesselWithEngine
 from mable.transport_operation import Bid, OnJourney, Schedule
 from mable.shipping_market import Contract, Port, TimeWindowTrade
 
-from print_to_file import print # lazy way to make all prints go to file rather than command line
-# def print(*args): # lazy way to remove all prints
-#     pass
+# from print_to_file import print # lazy way to make all prints go to file rather than command line
+def print(*args): # lazy way to remove all prints
+    pass
 
 # Influences random chance of evaluating a trade assigned to a greedy-suboptimal vessel, to increase possible arrangements
 TEMPERATURE_MODIFIER = 0.01
@@ -19,7 +19,7 @@ ITERATIONS = 1000
 # Maximum time the generate command can run, in seconds
 MAX_GENERATE_RUNTIME = 50
 
-class Company19(TradingCompany):
+class CompanyGreed(TradingCompany):
     def inform(self, trades: list[TimeWindowTrade], *args, **kwargs) -> list[Bid]:
         print("inform trades:", trades)
         proposals = self.random_greedy_proposals(trades, SELECTIONS, ITERATIONS)

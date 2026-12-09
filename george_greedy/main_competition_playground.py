@@ -16,7 +16,7 @@ def build_specification():
         trades_per_occurrence=trades_per_auction,
         num_auctions=number_of_month)
     my_fleet = fleets.mixed_fleet(num_suezmax=1, num_aframax=1, num_vlcc=1)
-    specifications_builder.add_company(greedy.Company19.Data(greedy.Company19, my_fleet, greedy.Company19.__name__))
+    specifications_builder.add_company(greedy.CompanyGreed.Data(greedy.CompanyGreed, my_fleet, greedy.CompanyGreed.__name__))
     arch_enemy_fleet = fleets.mixed_fleet(num_suezmax=1, num_aframax=1, num_vlcc=1)
     specifications_builder.add_company(
         companies.MyArchEnemy.Data(
