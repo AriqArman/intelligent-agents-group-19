@@ -1,6 +1,7 @@
 mable_resources.zip
 docs
 .venv
+__pycache__/
 outputs
 port_cargo_weight_distribution.csv
 port_trade_frequency_distribution.csv
