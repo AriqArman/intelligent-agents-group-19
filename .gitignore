@@ -1,11 +1,20 @@
+# Python
+.venv/
+__pycache__/
+
+# MABLE resources (extracted from mable_resources.zip at run time)
 mable_resources.zip
-docs
-.venv
-outputs
+*.pickle
+*.pkl
+ports.csv
 port_cargo_weight_distribution.csv
 port_trade_frequency_distribution.csv
-ports.csv
 time_transition_distribution.csv
-routing_graph_world_mask.pkl
-precomputed_routes.pickle
+
+# Run outputs
+metrics_competition_*.json
+runs/*.json
+runs/*.log
+docs
+outputs
 test_outputs
