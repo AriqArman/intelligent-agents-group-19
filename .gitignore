@@ -9,3 +9,10 @@ time_transition_distribution.csv
 routing_graph_world_mask.pkl
 precomputed_routes.pickle
 test_outputs
+
+# Run outputs
+metrics_competition_*.json
+runs/*.json
+runs/*.log
+tools/.bench_cache/
+runs/bench/

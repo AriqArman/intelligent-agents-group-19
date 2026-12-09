@@ -1,31 +1,28 @@
 """
-Company19 - COMP6203 tramp-shipping trading agent (Group 19).
+Company19, the Group 19 trading agent for the COMP6203 MABLE coursework.
 
-Bidding (owner: Ariq)
----------------------
-Each cargo auction is a reverse second-price sealed-bid auction: the lowest bid
-wins and the winner is paid the *second-lowest* bid. Our bid for a trade is
+Bidding
+-------
+Each auction is a reverse second-price sealed-bid auction. The lowest bid wins,
+and the winner is paid the second-lowest bid. A sole bidder is paid its own bid.
 
-    bid = marginal_cost(trade) * (1 + MARGIN)
+    cost = win_rate * joint_cost + (1 - win_rate) * max(joint_cost, standalone_cost)
+    bid  = cost * (1 + MARGIN + QUIET_BONUS * quiet)
 
-where marginal_cost is the extra fuel cost of fitting the trade into the
-cheapest vessel's current schedule (ballast leg to the pick-up, laden leg,
-loading and unloading), net of the idle fuel the vessel would have burnt anyway.
-Trades that no vessel can deliver within their time windows get no bid.
+joint_cost is the extra fuel a trade adds to the cheapest vessel's schedule in the
+plan for this auction. standalone_cost is the same for the trade on its own. Both
+subtract the idle fuel the vessel burns anyway. quiet is the smoothed share of our
+wins that had no rival bid. Trades no vessel can deliver in time get no bid.
 
-Scheduling (basic placeholder until the team's scheduler is integrated)
------------------------------------------------------------------------
-Greedy cheapest insertion: repeatedly insert the (trade, vessel, position)
-with the lowest marginal cost into the fleet's schedules, as long as the
-schedule stays feasible (MABLE's ``verify_schedule``). The same routine
-chooses the bid set (so we never bid on trades that cannot all be delivered
-together) and schedules the trades we win. Only vessels with no committed
-work take new trades (see ``free_vessels`` for the MABLE quirk behind this).
+Scheduling
+----------
+Greedy cheapest insertion. Each step inserts the (trade, vessel, position) with the
+lowest marginal cost, if MABLE's verify_schedule accepts the result. The same routine
+picks the bid set in inform and schedules the won trades in receive. Only vessels
+with an empty schedule take new trades. See free_vessels for why.
 
-Ideas from the AAMAS'25 1st-place report (Mai et al., Delft): minimum-cost
-insertion for pre-auction cost estimation and post-auction scheduling, and
-pricing bids on marginal cost under a second-price auction. Implemented from
-the ideas, not their code.
+The insertion approach follows the AAMAS'25 winning report (Mai et al., Delft).
+The code is our own.
 """
 import time
 
@@ -37,40 +34,49 @@ from mable.transport_operation import Bid, ScheduleProposal
 
 
 class Company19(TradingCompany):
-    # Bid = marginal cost * (1 + MARGIN). Override in a subclass to tune.
-    MARGIN = 0.4
-    # Only try the last N insertion points per schedule, to stay well inside
-    # MABLE's 60 s per-call timeout when schedules get long.
+    # Markup on cost. 10% beat 5%, 20%, 40% and 100% in tools/bench.py.
+    MARGIN = 0.1
+    # Extra markup when we often win with no rival bid, since we are then paid our own bid.
+    QUIET_BONUS = 0.3
+    # Weight on the previous value when smoothing quiet between auctions.
+    QUIET_MEMORY = 0.7
+    # Insertion points tried per schedule, counted from the end. Keeps long schedules fast.
     MAX_INSERTION_POINTS = 8
-    # Seconds allowed for planning in inform/receive (MABLE kills a call at 60 s).
+    # Planning time in seconds. MABLE stops a call after 60 s.
     TIME_BUDGET = 40
     STANDALONE_BUDGET = 10
     RECEIVE_BUDGET = 50
-    # Pre-check tolerance (hours) on latest pick-up/drop-off, and how many
-    # plausible options per (trade, vessel) get MABLE's exact verify_schedule.
+    # Hours a route may run past a window in the quick check before verify_schedule.
     WINDOW_SLACK = 1.0
+    # Options per (trade, vessel) checked with verify_schedule, cheapest first.
     MAX_VERIFY = 3
-    max_verify = MAX_VERIFY  # receive() lifts this to "all" when a won trade does not fit
-    # Debugging only: a file path to write a per-auction trace of bids and outcomes
-    # (open it in the Agent Lens page). None = no trace, as in the tournament.
+    max_verify = MAX_VERIFY  # receive sets None to check every option when a won trade does not fit
+    # File for a per-auction trace of bids and results, read by tools/agent-lens.html. None in the tournament.
     TRACE_PATH = None
-
-    # ------------------------------------------------------------------ market
 
     def inform(self, trades, *args, **kwargs):
         start = time.monotonic()
-        # The joint plan picks a bid set that can all be delivered together.
+        if not hasattr(self, "bids_made"):
+            self.bids_made = 0
+            self.bids_won = 0
+            self.quiet = 0.0
+        win_rate = self.bids_won / self.bids_made if self.bids_made else 0.0
         proposal = self.propose_schedules(trades, deadline=start + self.TIME_BUDGET)
+        self.last_plan = proposal.schedules
         bids = []
         standalone = {}
+        self.last_bids = {}   # trade key -> (cost, bid)
         for trade in proposal.scheduled_trades:
             cost = proposal.costs[trade]
-            # In the joint plan a trade may look cheap only because it rides on
-            # another trade we might not win; price it at the dearer of the two views.
+            # The joint cost can be low because the trade shares a route with another
+            # trade we may lose. Trust it in proportion to how often we win.
             if time.monotonic() - start < self.TIME_BUDGET + self.STANDALONE_BUDGET:
                 standalone[trade] = self.standalone_cost(trade)
-                cost = max(cost, standalone[trade])
-            bids.append(Bid(amount=cost * (1 + self.MARGIN), trade=trade))
+                cost = win_rate * cost + (1 - win_rate) * max(cost, standalone[trade])
+            amount = cost * (1 + self.MARGIN + self.QUIET_BONUS * self.quiet)
+            bids.append(Bid(amount=amount, trade=trade))
+            self.last_bids[self._trade_key(trade)] = (cost, amount)
+        self.bids_made += len(bids)
         if self.TRACE_PATH:
             self._trace_inform(trades, proposal, standalone, bids, time.monotonic() - start)
         return bids
@@ -78,37 +84,82 @@ class Company19(TradingCompany):
     def receive(self, contracts, auction_ledger=None, *args, **kwargs):
         if self.TRACE_PATH:
             self._trace_receive(contracts, auction_ledger)
+        self.learn_from_auction(contracts, auction_ledger)
         won = [c.trade for c in contracts]
         deadline = time.monotonic() + self.RECEIVE_BUDGET
         proposal = self.propose_schedules(won, deadline=deadline)
         missed = [t for t in won if t not in proposal.scheduled_trades]
         if missed:
-            # An undelivered contract is fined, so retry checking every insertion option.
+            # Every undelivered contract is fined. Retry, checking every insertion option.
             self.max_verify = None
             retry = self.propose_schedules(won, deadline=deadline)
             self.max_verify = self.MAX_VERIFY
             if len(retry.scheduled_trades) > len(proposal.scheduled_trades):
                 proposal = retry
                 missed = [t for t in won if t not in proposal.scheduled_trades]
+        if missed and getattr(self, "last_plan", None):
+            # Planning the won trades in a new order can leave one out. The bid plan
+            # held all of them, and removing the lost trades from it keeps it feasible.
+            replay, replayed = self.replay_plan(self.last_plan, won)
+            if len(replayed) > len(proposal.scheduled_trades):
+                proposal = ScheduleProposal(replay, replayed, {})
+                missed = [t for t in won if t not in proposal.scheduled_trades]
         if missed:
             logger.warning(f"Company19 could not schedule {len(missed)} won trade(s): {missed}")
         self.apply_schedules(proposal.schedules)
 
-    # -------------------------------------------------------------- scheduling
+    def learn_from_auction(self, contracts, auction_ledger):
+        """Count our wins and update quiet, the share of wins where we were paid our own bid."""
+        if not hasattr(self, "bids_made"):
+            return
+        self.bids_won += len(contracts)
+        if not contracts:
+            return
+        sole = sum(1 for c in contracts
+                   if abs(c.payment - self.last_bids.get(self._trade_key(c.trade), (0, -1))[1]) < 1e-6)
+        self.quiet = self.QUIET_MEMORY * self.quiet + (1 - self.QUIET_MEMORY) * sole / len(contracts)
+
+    def replay_plan(self, plan, won):
+        """Rebuild the bid plan with only the won trades, keeping its task order.
+
+        Returns (schedules, scheduled trades). A vessel whose rebuilt schedule fails
+        verify_schedule is dropped.
+        """
+        won_keys = {self._trade_key(t) for t in won}
+        won_by_key = {self._trade_key(t): t for t in won}
+        schedules, scheduled = {}, []
+        for vessel, planned in plan.items():
+            schedule = vessel.schedule
+            committed = {id(t) for _, t in schedule.get_simple_schedule()}
+            order = [(kind, t) for kind, t in planned.get_simple_schedule()
+                     if id(t) in committed or self._trade_key(t) in won_keys]
+            placed = set(committed)
+            new = []
+            for i, (kind, trade) in enumerate(order):
+                if kind != "PICK_UP" or id(trade) in committed:
+                    continue
+                drop = next(j for j in range(i + 1, len(order)) if order[j][1] is trade)
+                before_pick = sum(1 for _, t in order[:i] if id(t) in placed)
+                before_drop = sum(1 for _, t in order[:drop] if id(t) in placed)
+                schedule.add_transportation(trade, before_pick + 1, before_drop + 1)
+                placed.add(id(trade))
+                new.append(won_by_key[self._trade_key(trade)])
+            if new and schedule.verify_schedule():
+                schedules[vessel] = schedule
+                scheduled += new
+        return schedules, scheduled
 
     def propose_schedules(self, trades, deadline=None):
-        """Greedy cheapest insertion of ``trades`` into the fleet's schedules.
+        """Insert trades into the free vessels' schedules, cheapest first.
 
-        Stops early (returning what is planned so far) once ``deadline``
-        (a ``time.monotonic()`` value) has passed.
+        Returns what is planned so far once deadline, a time.monotonic() value, passes.
         """
-        schedules = {}   # vessel -> schedule including trades inserted so far
-        base = {}        # vessel -> (cost, active time) of that schedule
-        options = {}     # (trade, vessel) -> (marginal cost, new schedule) | None
+        schedules = {}   # vessel -> schedule with the trades inserted so far
+        base = {}        # vessel -> (fuel cost, active time) of that schedule
+        options = {}     # (trade, vessel) -> (marginal cost, new schedule), or None
         costs = {}
         scheduled = []
         remaining = list(trades)
-
         fleet = self.free_vessels()
 
         def refresh(vessel):
@@ -130,7 +181,7 @@ class Company19(TradingCompany):
                     if option is not None and (best is None or option[0] < best[0]):
                         best = (option[0], trade, vessel, option[1])
             if best is None:
-                break  # nothing left fits anywhere
+                break
             cost, trade, vessel, schedule = best
             schedules[vessel] = schedule
             costs[trade] = cost
@@ -140,24 +191,22 @@ class Company19(TradingCompany):
         return ScheduleProposal(schedules, scheduled, costs)
 
     def free_vessels(self):
-        """Vessels with no committed work, the only ones given new trades.
+        """Vessels with an empty schedule.
 
-        Observed locally: after re-applying a schedule to a vessel that already
-        had committed work, one leg (Qingdao -> March Point) was logged as a
-        59.8 h journey and charged 15,214 fuel, far above any other leg in the run
-        (fuel grows steeply with the implied speed). Only touching vessels with
-        empty schedules removed every such spike. Root cause not confirmed.
+        Giving a busy vessel a new schedule can corrupt MABLE's event queue. We saw
+        a 59.8 h leg charged 15,214 fuel, against 700 to 2,700 for a normal leg, and
+        vessels that stop for the rest of the game. docs/notes/bidding.md has details.
         """
         return [v for v in self.fleet if len(v.schedule) == 0]
 
     def standalone_cost(self, trade):
-        """Marginal cost of ``trade`` alone, against the fleet's committed schedules."""
+        """Marginal cost of the trade on its own, on the cheapest free vessel."""
         options = [self.best_insertion(v, v.schedule, self.schedule_cost(v, v.schedule), trade)
                    for v in self.free_vessels()]
         return min((o[0] for o in options if o is not None), default=0.0)
 
     def best_insertion(self, vessel, schedule, base_cost, trade):
-        """Cheapest feasible way to add ``trade`` to ``schedule``: (marginal cost, schedule) or None."""
+        """Cheapest feasible way to add the trade to schedule, as (marginal cost, schedule), or None."""
         if vessel.capacity(trade.cargo_type) < trade.amount:
             return None
         tasks = schedule.get_simple_schedule()
@@ -165,14 +214,14 @@ class Company19(TradingCompany):
         candidates = []
         for i, pick_up in enumerate(points):
             for drop_off in points[i:]:
-                # Same task order MABLE's add_transportation(trade, pick_up, drop_off) produces.
+                # The same task order MABLE's add_transportation(trade, pick_up, drop_off) builds.
                 route = list(tasks)
                 route.insert(pick_up - 1, ("PICK_UP", trade))
                 route.insert(drop_off, ("DROP_OFF", trade))
-                fuel, active, plausible = self.route_cost(vessel, route)
+                fuel, active, plausible = self.route_cost(vessel, route, stop_early=True)
                 if plausible:
                     candidates.append((self.marginal_cost(vessel, base_cost, (fuel, active)), pick_up, drop_off))
-        # verify_schedule is expensive, so only verify the cheapest plausible options, in order.
+        # verify_schedule takes about 3 ms, so check only the cheapest options.
         candidates.sort(key=lambda c: c[0])
         for cost, pick_up, drop_off in candidates[:self.max_verify]:
             candidate = schedule.copy()
@@ -181,14 +230,11 @@ class Company19(TradingCompany):
                 return cost, candidate
         return None
 
-    # ------------------------------------------------------- cost estimation
-    # Kept separate so a teammate's scheduler can reuse or replace it.
-
     def marginal_cost(self, vessel, before, after):
-        """Extra cost of ``after`` over ``before``, both (fuel cost, active time).
+        """Extra cost of after over before, both (fuel cost, active time).
 
-        Time spent sailing or handling cargo replaces time the vessel would
-        otherwise idle (idle fuel is charged anyway), so that idle fuel is netted off.
+        MABLE charges idle fuel for every hour a vessel is not working. Hours spent on
+        the new work no longer cost idle fuel, so that fuel is subtracted.
         """
         extra_fuel = after[0] - before[0]
         extra_time = after[1] - before[1]
@@ -196,23 +242,24 @@ class Company19(TradingCompany):
         return max(extra_fuel - idle_saved, 0.0)
 
     def schedule_cost(self, vessel, schedule):
-        """(fuel cost, active time) of sailing and cargo handling in ``schedule``."""
+        """Fuel cost and active time of sailing and cargo handling in the schedule."""
         fuel, active, _ = self.route_cost(vessel, schedule.get_simple_schedule())
         return fuel, active
 
-    def route_cost(self, vessel, tasks):
-        """Cost of a task list [("PICK_UP" | "DROP_OFF", trade), ...] for ``vessel``.
+    def route_cost(self, vessel, tasks, stop_early=False):
+        """Cost of a task list [("PICK_UP" or "DROP_OFF", trade), ...] for the vessel.
 
-        Returns (fuel cost, active time, plausible). ``plausible`` is a cheap
-        time-window/capacity check used to skip hopeless options before MABLE's
-        exact (and slow) verify_schedule.
+        Returns (fuel cost, active time, plausible). plausible is a quick check of time
+        windows and capacity that skips options before the slow verify_schedule. With
+        stop_early, a route that fails the check returns (0, 0, False) straight away.
+        schedule_cost leaves it off because it needs the full cost.
         """
         hq = self.headquarters
         location = vessel.location
         if isinstance(location, OnJourney):
             location = location.destination
         picked = {id(t) for kind, t in tasks if kind == "PICK_UP"}
-        # Cargo already on board: trades dropped off here but picked up earlier.
+        # Cargo already on board belongs to trades with a drop-off but no pick-up in tasks.
         load = sum(t.amount for kind, t in tasks if kind == "DROP_OFF" and id(t) not in picked)
         capacity = vessel.capacity("Oil")
         clock = hq.current_time
@@ -230,15 +277,19 @@ class Company19(TradingCompany):
             clock += travel_time
             earliest, latest = (trade.time_window[0:2] if pick else trade.time_window[2:4])
             if earliest is not None and clock < earliest:
-                clock = earliest  # wait (idle) until the window opens
+                clock = earliest  # wait for the window to open
             if latest is not None and clock > latest + self.WINDOW_SLACK:
                 plausible = False
+                if stop_early:
+                    return 0.0, 0.0, False
             handling_time = vessel.get_loading_time(trade.cargo_type, trade.amount)
             if pick:
                 fuel += vessel.get_loading_consumption(handling_time)
                 load += trade.amount
                 if load > capacity:
                     plausible = False
+                    if stop_early:
+                        return 0.0, 0.0, False
             else:
                 fuel += vessel.get_unloading_consumption(handling_time)
                 load -= trade.amount
@@ -247,8 +298,7 @@ class Company19(TradingCompany):
             location = port
         return vessel.get_cost(fuel), active, plausible
 
-    # ------------------------------------------------------------ debug trace
-    # Writes TRACE_PATH (JSON) after every auction. Read it with the Agent Lens page.
+    # Trace output for TRACE_PATH, written after every auction.
 
     @staticmethod
     def _trade_key(trade):
