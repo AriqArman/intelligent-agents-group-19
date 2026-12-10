@@ -1,0 +1,4 @@
+Overall Placement,Agent,Runs,Avg Income,Std Income,Best Run,Worst Run,Avg Placement (per run),1st Place Finishes,Avg Revenue,Avg Cost,Avg Penalty,Avg Trades Won,Avg Trades Fulfilled,Avg Trades Failed,Avg Win Share %,Avg Income per Trade,Avg Fuel,Avg CO2,Avg Active Vessels,Avg Ballast % (of moving time),Avg Fleet Utilisation %
+1,ALNS,32,63448.169,52569.374,222342.595,-6282.128,1.5,16,96979.479,33531.31,0,25.406,25.406,0,32.692,2388.897,33531.31,105958.939,5.562,47.839,9.02
+2,Ariq,32,56649.624,56542.145,199413.361,-14984.541,1.562,16,93262.799,36613.175,0,30.219,30.219,0,38.401,1846.691,36613.175,115697.633,5.562,44.377,11.205
+3,CompanyGreed,32,-5719.897,10201.684,21332.699,-18143.997,2.938,0,15160.39,20678.06,202.226,4.344,4.219,0.125,4.748,-2435.461,20678.06,65342.67,2.5,36.493,1.73

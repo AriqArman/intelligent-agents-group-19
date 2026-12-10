@@ -33,7 +33,7 @@ from mable.simulation_space.universe import OnJourney
 from mable.transport_operation import Bid, ScheduleProposal
 
 
-class Company19(TradingCompany):
+class Ariq(TradingCompany):
     # Markup on cost. 10% beat 5%, 20%, 40% and 100% in tools/bench.py.
     MARGIN = 0.1
     # Extra markup when we often win with no rival bid, since we are then paid our own bid.

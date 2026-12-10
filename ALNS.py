@@ -3,19 +3,23 @@ import math
 import inspect
 import random
 import traceback
+import time
+import csv
 
 from mable.cargo_bidding import TradingCompany
 from mable.examples import environment, fleets
 from mable.transport_operation import ScheduleProposal, Bid
 
 
-class Company19(TradingCompany):
+class ALNS(TradingCompany):
     
     # Could be overriden but isn't necessary at this time
     def pre_inform(self, trades, time):
         pass
 
     def inform(self, trades, *args, **kwargs):
+        t0 = time.perf_counter()
+
         proposal = self.propose_schedules(trades)
         self._estimates = getattr(self, "_estimates", {})
         self._n_bids = getattr(self, "_n_bids", 0)
@@ -27,6 +31,8 @@ class Company19(TradingCompany):
             self._n_bids += 1
             print(f"[bid] {trade}: estimate {cost:.2f}")
             bids.append(Bid(amount=cost * 1.1, trade=trade))
+
+        print(f"[inform] total={time.perf_counter() - t0:.2f}s trades_in={len(trades)}")
         return bids
     
     # Used to create possible schedules
@@ -55,7 +61,9 @@ class Company19(TradingCompany):
         
         return ScheduleProposal(schedules, scheduled_trades, costs)
 
-    def alns(self, schedules, max_iter=0, cooling=0.98):
+    def alns(self, schedules, max_iter=200, cooling=0.98):
+        t_start = time.perf_counter()
+
         current = {v: schedules.get(v, v.schedule) for v in self._fleet}
         target = self.n_new(current)
         if target == 0:
@@ -85,6 +93,11 @@ class Company19(TradingCompany):
 
         print(f"[alns] greedy={greedy_score:.2f} alns={best_score:.2f} "
               f"gain={greedy_score - best_score:.2f}")
+
+        elapsed = time.perf_counter() - t_start
+        self.log_timing(vessels=len(self._fleet), trades=target, iters=max_iter,
+                seconds=round(elapsed, 3), greedy=round(greedy_score, 2),
+                alns=round(best_score, 2))
         
         return best
 
@@ -238,6 +251,14 @@ class Company19(TradingCompany):
         print(f"[receive] won {len(contracts)} contracts")
         super().receive(contracts, auction_ledger, *args, **kwargs)
 
+    def log_timing(self, **row):
+        path = "outputs/timings.csv"
+        new = not os.path.exists(path)
+        with open(path, "a", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=row.keys())
+            if new:
+                w.writeheader()
+            w.writerow(row)
 
 
 
@@ -253,11 +274,11 @@ if __name__ == '__main__':
 
     specifications_builder = environment.get_specification_builder(
             environment_files_path=".",
-            trades_per_occurrence=20,
-            num_auctions=1,
+            trades_per_occurrence=15,
+            num_auctions=12,
         )
 
     fleet = make_fleet(9)
-    specifications_builder.add_company(Company19.Data(Company19, fleet, "Company 19"))
+    specifications_builder.add_company(ALNS.Data(ALNS, fleet, "ALNS"))
     sim = environment.generate_simulation(specifications_builder, output_directory="outputs")
     sim.run()

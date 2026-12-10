@@ -3,6 +3,9 @@ from mable.cargo_bidding import TradingCompany
 from mable.examples import environment, fleets, companies
 from mable.transport_operation import Bid
 from group19 import Company19
+from ariq import Ariq
+from ALNS import ALNS
+from greedy_even_count_dynamic import CompanyGreed
 
 # Reserve is a reserve price agent (bids 10000 on everything)
 class Reserve(TradingCompany):
@@ -13,8 +16,8 @@ class Reserve(TradingCompany):
         pass
 
 NUM_AUCTIONS = 12
-TRADE_COUNTS = [2, 4, 8]
-FLEET_SIZE = 9
+TRADE_COUNTS = [4, 8]
+FLEET_SIZE = 6
 
 # Fleet sizes
 SMALL = (FLEET_SIZE, 0, 0)
@@ -61,7 +64,7 @@ def run_scenario(agent_classes, scenario_name, trades, order, out_root):
         spec.add_company(cls.Data(cls, build_fleet(mix), name))
         assignment.append(f"{name}={mix}")
 
-    sim = environment.generate_simulation(spec, output_directory=out_dir)
+    sim = environment.generate_simulation(spec, output_directory=out_dir, global_agent_timeout=60)
     sim.run()
     write_overview(out_dir)
 
@@ -121,4 +124,4 @@ def test_agents(agent_classes, out_root="test_outputs", rotate_special=True):
     
 
 if __name__ == "__main__":
-    test_agents([companies.TheScheduler, companies.MyArchEnemy, Reserve])
+    test_agents([Ariq, ALNS, CompanyGreed, Reserve])
