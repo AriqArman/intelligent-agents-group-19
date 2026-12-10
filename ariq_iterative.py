@@ -44,7 +44,7 @@ class Company19(TradingCompany):
     # Insertion points tried per schedule, counted from the end. Keeps long schedules fast.
     MAX_INSERTION_POINTS = 8
     # Number of iterations for the greedy scheduling function.
-    ITERATIONS = 1000
+    ITERATIONS = 10
     # Planning time in seconds. MABLE stops a call after 60 s.
     TIME_BUDGET = 40
     STANDALONE_BUDGET = 10
@@ -160,12 +160,12 @@ class Company19(TradingCompany):
         trades_local = trades.copy()
         for i in range(self.ITERATIONS):
             proposal = self.propose_schedules(trades_local, deadline)
+            if deadline is not None and time.monotonic() >= deadline:
+                return best_proposal
             total_cost = sum(proposal.costs.values())
             if best_cost is None or total_cost < best_cost:
                 best_proposal = proposal
                 best_cost = total_cost
-            if deadline is not None and time.monotonic() >= deadline:
-                return best_proposal
             random.shuffle(trades_local)
         return best_proposal
 
