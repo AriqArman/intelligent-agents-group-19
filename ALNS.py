@@ -1,6 +1,8 @@
 import os
 import math
 import inspect
+import random
+import traceback
 
 from mable.cargo_bidding import TradingCompany
 from mable.examples import environment, fleets
@@ -45,38 +47,79 @@ class Company19(TradingCompany):
             schedules[vessel] = schedule
 
             delta = self.schedule_cost(vessel, schedule) - self.schedule_cost(vessel, old_schedule)
-            print(f"schedule_cost delta={delta:.2f}  marginal={cost:.2f}")
 
             costs[current_trade] = cost
             scheduled_trades.append(current_trade)
 
-        print(f"[propose] {len(trades)} trades in, {len(scheduled_trades)} scheduled")
+        schedules = self.alns(schedules)
+        
         return ScheduleProposal(schedules, scheduled_trades, costs)
+
+    def alns(self, schedules, max_iter=0, cooling=0.98):
+        current = {v: schedules.get(v, v.schedule) for v in self._fleet}
+        target = self.n_new(current)
+        if target == 0:
+            return current
+
+        BIG = 1e6  # penalty per trade lost
+        score = lambda s: self.solution_cost(s) + BIG * (target - self.n_new(s))
+
+        best, cur_score = current, score(current)
+        best_score = cur_score
+        T = max(0.05 * cur_score, 1.0)
+
+        greedy_score = score(current)
+
+        for _ in range(max_iter):
+            q = random.randint(1, min(3, target))
+            partial, removed = self.random_removal(current, q)
+            candidate = self.greedy_repair(partial, removed)
+            cand_score = score(candidate)
+
+            delta = cand_score - cur_score
+            if delta < 0 or random.random() < math.exp(-delta / T):
+                current, cur_score = candidate, cand_score
+                if cur_score < best_score:
+                    best, best_score = current, cur_score
+            T *= cooling
+
+        print(f"[alns] greedy={greedy_score:.2f} alns={best_score:.2f} "
+              f"gain={greedy_score - best_score:.2f}")
+        
+        return best
+
+    def n_new(self, sol):
+        return sum(len(set(s.get_scheduled_trades()) - set(v.schedule.get_scheduled_trades()))
+                   for v, s in sol.items())
+
+    def best_insertion(self, vessel, schedule, trade):
+        old_cost = self.schedule_cost(vessel, schedule)
+        points = schedule.get_insertion_points()
+        best = None
+        lowest = math.inf
+
+        for k in range(len(points)):
+            for idx_drop in points[k:]:
+                candidate = schedule.copy()
+                candidate.add_transportation(trade, points[k], idx_drop)
+                if not candidate.verify_schedule():
+                    continue
+                delta = self.schedule_cost(vessel, candidate) - old_cost
+                if delta < lowest:
+                    lowest, best = delta, candidate
+        return None if best is None else (best, lowest)
 
     # Finds and returns a vessel, schedule and cost for a given trade which has the lowest schedule cost
     def find_lowest_cost_schedule(self, current_trade, schedules):
-        lowest_delta = math.inf
+        lowest = math.inf
         best = None
 
         for vessel in self._fleet:
-            current_schedule = schedules.get(vessel, vessel.schedule)
-            old_cost = self.schedule_cost(vessel, current_schedule)
-            insertion_points = current_schedule.get_insertion_points()
+            current = schedules.get(vessel, vessel.schedule)
+            result = self.best_insertion(vessel, current, current_trade)
 
-            for k in range(len(insertion_points)):
-                idx_pick_up = insertion_points[k]
-
-                for idx_drop_off in insertion_points[k:]:
-                    candidate = current_schedule.copy()
-                    candidate.add_transportation(current_trade, idx_pick_up, idx_drop_off)
-
-                    if not candidate.verify_schedule():
-                        continue
-
-                    delta = self.schedule_cost(vessel, candidate) - old_cost
-                    if delta < lowest_delta:
-                        lowest_delta = delta
-                        best = (vessel, candidate, delta)
+            if result and result[1] < lowest:
+                best, lowest = (vessel, result[0], result[1]), result[1]
 
         return best
 
@@ -113,6 +156,9 @@ class Company19(TradingCompany):
 
         return total # - vessel.get_idle_consumption(active_time)
 
+    def solution_cost(self, solution):
+        return sum(self.schedule_cost(v, s) for v, s in solution.items())
+
     # Calculates the cost of a vessel to carry out a specified trade given its current schedule
     def calculate_marginal_cost(self, vessel, schedule, trade):
         start_port = self.get_last_port(vessel, schedule)
@@ -136,11 +182,48 @@ class Company19(TradingCompany):
         travel_cost = vessel.get_laden_consumption(travel_time, vessel.speed)
         cost = ballast_cost + loading_costs + unloading_costs + travel_cost
         
-        print(f"  start={start_port} ({type(start_port).__name__}) origin={trade.origin_port} dest={trade.destination_port}")
-        print(f"  ballast={ballast_cost:.2f} loading={loading_costs:.2f} "
-              f"unloading={unloading_costs:.2f} laden={travel_cost:.2f} total={cost:.2f}")
-        
         return cost
+
+    def remove_trade(self, vessel, schedule, trade):
+        committed = set(vessel.schedule.get_scheduled_trades())
+        kept = [t for kind, t in schedule.get_simple_schedule()
+                if kind == 'PICK_UP' and t != trade and t not in committed]
+        rebuilt = vessel.schedule.copy()
+
+        for t in kept:
+            result = self.best_insertion(vessel, rebuilt, t)
+            if result is None:
+                return None
+            rebuilt = result[0]
+        return rebuilt
+
+    def random_removal(self, solution, q):
+        partial = dict(solution)
+        assigned = []
+
+        for v, s in solution.items():
+            committed = set(v.schedule.get_scheduled_trades())
+            assigned += [(v, t) for t in s.get_scheduled_trades() if t not in committed]
+
+        removed = []
+        for vessel, trade in random.sample(assigned, min(q, len(assigned))):
+            rebuilt = self.remove_trade(vessel, partial[vessel], trade)
+            if rebuilt is not None:
+                partial[vessel] = rebuilt
+                removed.append(trade)
+
+        return partial, removed
+
+    def greedy_repair(self, partial, removed):
+        solution = dict(partial)
+
+        for trade in removed:
+            result = self.find_lowest_cost_schedule(trade, solution)
+            if result is None:
+                continue
+            vessel, schedule, _ = result
+            solution[vessel] = schedule
+        return solution
 
     # Gets the last port of a given schedule
     def get_last_port(self, vessel, schedule):
@@ -155,53 +238,26 @@ class Company19(TradingCompany):
         print(f"[receive] won {len(contracts)} contracts")
         super().receive(contracts, auction_ledger, *args, **kwargs)
 
+
+
+
+def make_fleet(size):
+    fleet = []
+    while len(fleet) < size:
+        fleet += fleets.example_fleet_1()
+    return fleet[:size]
+
 if __name__ == '__main__':
     os.makedirs("outputs", exist_ok=True)
     # print(inspect.getsource(TradingCompany.inform))
 
-    specifications_builder = environment.get_specification_builder(environment_files_path=".")
-    fleet = fleets.example_fleet_1()
+    specifications_builder = environment.get_specification_builder(
+            environment_files_path=".",
+            trades_per_occurrence=20,
+            num_auctions=1,
+        )
+
+    fleet = make_fleet(9)
     specifications_builder.add_company(Company19.Data(Company19, fleet, "Company 19"))
     sim = environment.generate_simulation(specifications_builder, output_directory="outputs")
     sim.run()
-
-
-# Attempt 1:
-""" start=Port<Aberdeen-f8ea5ddd09c3 (57.14151, -2.07729)> (LatLongPort) origin=Port<Port Said-73e707725c62 (31.25094, 32.30507)> dest=Port<Tanjung Pelepas-71ae886ba35d (1.34033, 103.54542)>
-ballast=745.68 loading=8.87 unloading=76.77 laden=2708.43 total=3539.75
-[propose] 1 trades in, 1 scheduled
-[bid] TimeWindowTrade(origin_port=Port<Port Said-73e707725c62 (31.25094, 32.30507)>, destination_port=Port<Tanjung Pelepas-71ae886ba35d (1.34033, 103.54542)>, amount=68561.73410929955, cargo_type='Oil', time=1440, probability=1, status=<TradeStatus.UNKNOWN: 1>, time_window=[1776, 2016, 2208, 2448]): estimate 3539.75
-[receive] won 1 contracts
-start=Port<Aberdeen-f8ea5ddd09c3 (57.14151, -2.07729)> (LatLongPort) origin=Port<Port Said-73e707725c62 (31.25094, 32.30507)> dest=Port<Tanjung Pelepas-71ae886ba35d (1.34033, 103.54542)>
-ballast=745.68 loading=8.87 unloading=76.77 laden=2708.43 total=3539.75
-[propose] 1 trades in, 1 scheduled """
-""" +---------+----------+
-|   Name  |    Value |
-+---------+----------+
-|   Cost  | 4007.075 |
-| Penalty |        0 |
-| Revenue |  3539.75 |
-+---------+----------+
-|  Income | -467.325 |
-+---------+----------+ """
-
-
-# Attempt 2 - skip first auction
-""" start=Port<Aberdeen-f8ea5ddd09c3 (57.14151, -2.07729)> (LatLongPort) origin=Port<Port Said-73e707725c62 (31.25094, 32.30507)> dest=Port<Tanjung Pelepas-71ae886ba35d (1.34033, 103.54542)>
-  ballast=745.68 loading=8.87 unloading=76.77 laden=2708.43 total=3539.75
-[propose] 1 trades in, 1 scheduled
-[bid] TimeWindowTrade(origin_port=Port<Port Said-73e707725c62 (31.25094, 32.30507)>, destination_port=Port<Tanjung Pelepas-71ae886ba35d (1.34033, 103.54542)>, amount=68561.73410929955, cargo_type='Oil', time=1440, probability=1, status=<TradeStatus.UNKNOWN: 1>, time_window=[1776, 2016, 2208, 2448]): estimate 3539.75
-[receive] won 1 contracts
-  start=Port<Aberdeen-f8ea5ddd09c3 (57.14151, -2.07729)> (LatLongPort) origin=Port<Port Said-73e707725c62 (31.25094, 32.30507)> dest=Port<Tanjung Pelepas-71ae886ba35d (1.34033, 103.54542)>
-  ballast=745.68 loading=8.87 unloading=76.77 laden=2708.43 total=3539.75
-[propose] 1 trades in, 1 scheduled """
-
-""" +---------+----------+
-|   Name  |    Value |
-+---------+----------+
-|   Cost  | 4007.075 |
-| Penalty |        0 |
-| Revenue |  3539.75 |
-+---------+----------+
-|  Income | -467.325 |
-+---------+----------+ """
